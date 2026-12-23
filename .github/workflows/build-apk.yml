@@ -33,33 +33,25 @@ jobs:
         run: |
           set -e
 
-          if [ -f "settings.gradle" ]; then
+          # O zip de versão mais alta tem prioridade sobre arquivos antigos na raiz
+          ZIP_FILE=$(find . -type f -iname "A03X-v*.zip" -not -path "./.git/*" | sort -V | tail -n 1)
+
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Compilando o ZIP: $ZIP_FILE"
+            unzip -tq "$ZIP_FILE"
+            rm -rf project && mkdir -p project
+            unzip -q "$ZIP_FILE" -d project
+            SETTINGS=$(find project -type f -name settings.gradle -print -quit)
+            if [ -z "$SETTINGS" ]; then
+              echo "::error::settings.gradle não encontrado no ZIP!"
+              exit 1
+            fi
+            PROJECT_ROOT="$(dirname "$SETTINGS")"
+          elif [ -f "settings.gradle" ]; then
             PROJECT_ROOT="$GITHUB_WORKSPACE"
           else
-            # pega o zip de versão mais alta (A03X-v1.2.1.zip, etc.)
-            ZIP_FILE=$(find . -type f -iname "A03X-v*.zip" \
-              -not -path "./.git/*" | sort -V | tail -n 1)
-
-            if [ -z "$ZIP_FILE" ]; then
-              echo "::error::Nenhum A03X-v*.zip encontrado!"
-              find . -maxdepth 3 -type f
-              exit 1
-            fi
-
-            echo "ZIP encontrado: $ZIP_FILE"
-            unzip -tq "$ZIP_FILE"
-            mkdir -p project
-            unzip -q "$ZIP_FILE" -d project
-
-            SETTINGS=$(find project -type f \
-              -name settings.gradle -print -quit)
-
-            if [ -z "$SETTINGS" ]; then
-              echo "::error::settings.gradle não encontrado!"
-              exit 1
-            fi
-
-            PROJECT_ROOT="$(dirname "$SETTINGS")"
+            echo "::error::Nem A03X-v*.zip nem settings.gradle encontrados"
+            exit 1
           fi
 
           PROJECT_ROOT=$(realpath "$PROJECT_ROOT")
@@ -98,7 +90,7 @@ jobs:
           test -f "$PROJECT_ROOT/app/build.gradle"
           test -f "$PROJECT_ROOT/app/src/main/AndroidManifest.xml"
 
-          echo "Estrutura do projeto validada."
+          grep -E "applicationId|versionName" "$PROJECT_ROOT/app/build.gradle"
 
       - name: Compile APK
         shell: bash
