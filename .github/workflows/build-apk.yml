@@ -38,7 +38,7 @@ jobs:
             PROJECT_ROOT="$GITHUB_WORKSPACE"
           else
             ZIP_FILE=$(find . -type f \
-              -iname "A03X-v1.1.0.zip" \
+              -iname "A03X-v1.1.1.zip" \
               -not -path "./.git/*" -print -quit)
 
             if [ -z "$ZIP_FILE" ]; then
