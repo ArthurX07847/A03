@@ -24,7 +24,9 @@ jobs:
           java-version: '17'
 
       - name: Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
 
       - name: Gradle 8.2
         uses: gradle/actions/setup-gradle@v4
@@ -42,3 +44,4 @@ jobs:
         with:
           name: A03X-APK
           path: project/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
