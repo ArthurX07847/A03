@@ -12,6 +12,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout
@@ -28,76 +29,111 @@ jobs:
         with:
           packages: 'platform-tools'
 
-      - name: Locate and extract project
+      - name: Locate and extract A03X
         shell: bash
         run: |
           set -e
 
-          mkdir -p project
-
-          if [ -f "settings.gradle" ] || [ -f "settings.gradle.kts" ]; then
-            echo "Projeto Gradle encontrado na raiz."
-            PROJECT_ROOT="."
+          if [ -f "settings.gradle" ]; then
+            PROJECT_ROOT="$GITHUB_WORKSPACE"
           else
-            ZIP_FILE=$(find . -type f -iname "A03X-android.zip" \
+            ZIP_FILE=$(find . -type f \
+              -iname "A03X-android.zip" \
               -not -path "./.git/*" -print -quit)
 
             if [ -z "$ZIP_FILE" ]; then
-              echo "::error::A03X-android.zip não encontrado no repositório."
-              echo "Arquivos disponíveis:"
-              find . -maxdepth 4 -type f | head -100
+              echo "::error::A03X-android.zip não encontrado!"
+              find . -maxdepth 3 -type f
               exit 1
             fi
 
             echo "ZIP encontrado: $ZIP_FILE"
-
             unzip -tq "$ZIP_FILE"
+            mkdir -p project
             unzip -q "$ZIP_FILE" -d project
 
-            PROJECT_ROOT=$(dirname "$(find project -type f \
-              \( -name settings.gradle -o -name settings.gradle.kts \) \
-              -print -quit)")
+            SETTINGS=$(find project -type f \
+              -name settings.gradle -print -quit)
+
+            if [ -z "$SETTINGS" ]; then
+              echo "::error::settings.gradle não encontrado!"
+              exit 1
+            fi
+
+            PROJECT_ROOT="$(dirname "$SETTINGS")"
           fi
 
-          if [ -z "$PROJECT_ROOT" ] || [ ! -d "$PROJECT_ROOT" ]; then
-            echo "::error::Raiz do projeto Gradle não encontrada."
+          PROJECT_ROOT=$(realpath "$PROJECT_ROOT")
+
+          if [ ! -f "$PROJECT_ROOT/app/build.gradle" ]; then
+            echo "::error::app/build.gradle não encontrado!"
             exit 1
           fi
 
           echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
 
-          echo "Projeto localizado em: $PROJECT_ROOT"
+          echo "Projeto: $PROJECT_ROOT"
 
-          if [ ! -f "$PROJECT_ROOT/app/build.gradle" ] && \
-             [ ! -f "$PROJECT_ROOT/app/build.gradle.kts" ]; then
-            echo "::error::Módulo app não encontrado."
-            exit 1
-          fi
-
-      - name: Install Android platform
+      - name: Fix compileSdk compatibility
         shell: bash
         run: |
           set -e
 
-          COMPILE_SDK=$(grep -RhoE \
-            'compileSdk(Version)?[[:space:]]*=?[[:space:]]*[0-9]+' \
-            "$PROJECT_ROOT" \
-            --include='*.gradle' \
-            --include='*.gradle.kts' \
-            --exclude-dir=build \
-            | grep -oE '[0-9]+' | head -1 || true)
+          python3 - "$PROJECT_ROOT/app/build.gradle" <<'PY'
+          import re
+          import sys
 
-          if [ -n "$COMPILE_SDK" ]; then
-            echo "Instalando Android SDK $COMPILE_SDK"
-            sdkmanager --install "platforms;android-$COMPILE_SDK"
-          else
-            echo "::warning::Não foi possível detectar compileSdk automaticamente."
-          fi
+          path = sys.argv[1]
+
+          with open(path, encoding="utf-8") as f:
+              content = f.read()
+
+          updated, count = re.subn(
+              r'(?m)^([ \t]*compileSdk[ \t]+)\d+([ \t]*)$',
+              r'\g<1>34\2',
+              content,
+              count=1
+          )
+
+          if count != 1:
+              raise SystemExit(
+                  "Não foi possível localizar compileSdk no app/build.gradle"
+              )
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(updated)
+
+          print("compileSdk atualizado para 34.")
+          PY
+
+          grep -n "compileSdk" "$PROJECT_ROOT/app/build.gradle"
+
+      - name: Install Android SDK 34
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+
+          sdkmanager --install \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "platform-tools"
 
       - name: Setup Gradle 8.2
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.2'
+
+      - name: Check project configuration
+        shell: bash
+        run: |
+          set -e
+
+          test -f "$PROJECT_ROOT/settings.gradle"
+          test -f "$PROJECT_ROOT/build.gradle"
+          test -f "$PROJECT_ROOT/app/build.gradle"
+          test -f "$PROJECT_ROOT/app/src/main/AndroidManifest.xml"
+
+          echo "Estrutura do projeto validada."
 
       - name: Compile APK
         shell: bash
@@ -105,32 +141,26 @@ jobs:
           set -e
           cd "$PROJECT_ROOT"
 
-          if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
-            ./gradlew :app:assembleDebug --no-daemon
-          else
-            gradle :app:assembleDebug --no-daemon
-          fi
+          gradle :app:assembleDebug \
+            --no-daemon \
+            --stacktrace
 
       - name: Verify APK
         shell: bash
         run: |
           set -e
 
-          APK=$(find "$PROJECT_ROOT" -type f \
-            -path '*/build/outputs/apk/debug/*.apk' \
-            -print -quit)
+          APK="$PROJECT_ROOT/app/build/outputs/apk/debug/app-debug.apk"
 
-          if [ -z "$APK" ]; then
-            echo "::error::APK não foi gerado."
+          if [ ! -s "$APK" ]; then
+            echo "::error::APK não foi gerado!"
             exit 1
           fi
 
-          mkdir -p output
-          cp "$APK" output/A03X-APK.apk
+          mkdir -p "$GITHUB_WORKSPACE/output"
+          cp "$APK" "$GITHUB_WORKSPACE/output/A03X-APK.apk"
 
-          echo "APK gerado com sucesso!"
-          ls -lh output/A03X-APK.apk
+          ls -lh "$GITHUB_WORKSPACE/output/A03X-APK.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
